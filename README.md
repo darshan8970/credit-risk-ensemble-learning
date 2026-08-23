@@ -150,3 +150,21 @@ python -m pytest tests/
 The current version uses the **UCI German Credit dataset** for credit-risk classification.
 
 The project architecture is modular so the dataset can be replaced in a future version with a larger dataset and the preprocessing, training, prediction, and UI layers can be adapted accordingly.
+
+## 🔮 Future Improvements
+
+* Larger and more representative credit-risk dataset
+* Improved model validation
+* Model explainability
+* Probability calibration
+* Cloud deployment
+* API-based serving
+* Model monitoring and drift detection
+
+## ⚠️ Disclaimer
+
+This project is for **educational and portfolio purposes** and should not be used as a real-world banking or lending decision system.
+
+---
+
+**Built as an end-to-end machine learning engineering project.**
