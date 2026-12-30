@@ -160,6 +160,13 @@ CATEGORY_MAPPINGS = {
     }
 }
 
+# SMOTE Configuration (applied strictly inside training folds via ImbPipeline)
+SMOTE_CONFIG = {
+    "sampling_strategy": "auto",
+    "k_neighbors": 5,
+    "random_state": RANDOM_STATE,
+}
+
 # Hyperparameter Search Grids for GridSearchCV
 PARAM_GRIDS = {
     "Random Forest": {

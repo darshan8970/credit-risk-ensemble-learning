@@ -9,11 +9,20 @@ import os
 from typing import Any, Dict
 
 import joblib
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-from src.config import ASSETS_DIR, CATEGORY_MAPPINGS, MODELS_DIR, REPORTS_DIR
+from src.config import (
+    ASSETS_DIR,
+    CATEGORICAL_FEATURES,
+    CATEGORY_MAPPINGS,
+    MODELS_DIR,
+    NUMERICAL_FEATURES,
+    REPORTS_DIR,
+)
+from src.explainability import create_single_shap_figure, explain_single_applicant
 from src.predict import (
     interpret_credit_risk,
     list_saved_models,
@@ -160,9 +169,12 @@ def load_resources():
     if not models or not os.path.exists(prep_path):
         st.error("Models or Preprocessor missing! Run `python main.py` first.")
         st.stop()
-    return models, joblib.load(prep_path)
+    preprocessor = joblib.load(prep_path)
+    cat_encoder = preprocessor.named_transformers_["cat"]
+    feature_names = NUMERICAL_FEATURES + list(cat_encoder.get_feature_names_out(CATEGORICAL_FEATURES))
+    return models, preprocessor, feature_names
 
-MODELS, PREPROCESSOR = load_resources()
+MODELS, PREPROCESSOR, FEATURE_NAMES = load_resources()
 
 def get_report_json(filename: str):
     path = os.path.join(REPORTS_DIR, filename)
@@ -218,7 +230,7 @@ def score_applicant(data: Dict[str, Any]):
     score = int(np.clip(950 - (avg_p * 630), 300, 950))
     tier = "Low Risk (Approved)" if avg_p < 0.32 else ("Moderate Risk (Review)" if avg_p < 0.50 else "High Default Risk")
     tier_css = "safe" if avg_p < 0.32 else ("warn" if avg_p < 0.50 else "danger")
-    return results, avg_p, score, tier, tier_css
+    return results, avg_p, score, tier, tier_css, processed
 
 # -----------------------------------------------------------------------------
 # 4. SIDEBAR NAVIGATION
@@ -390,7 +402,7 @@ if page == "🎯 Credit Risk Assessment":
                 )
 
     # Perform inference & display decision intelligence
-    results, avg_p, score, tier, tier_css = score_applicant(st.session_state["applicant"])
+    results, avg_p, score, tier, tier_css, processed_applicant = score_applicant(st.session_state["applicant"])
 
     with col_out:
         st.markdown("##### 📊 Decision Intelligence")
@@ -429,6 +441,21 @@ if page == "🎯 Credit Risk Assessment":
         </div>
         """, unsafe_allow_html=True)
 
+    # Live per-applicant SHAP explainability
+    if "random_forest_model" in MODELS:
+        st.markdown("---")
+        st.markdown("##### 🧠 Live SHAP Explanation — Why did Random Forest score this applicant this way?")
+        st.caption("Local TreeExplainer feature contributions pushing default risk higher (red) or lower (green) relative to the baseline.")
+        shap_exp = explain_single_applicant(
+            MODELS["random_forest_model"],
+            processed_applicant,
+            FEATURE_NAMES,
+            top_k=8,
+        )
+        fig_shap = create_single_shap_figure(shap_exp, top_k=8)
+        st.pyplot(fig_shap, use_container_width=True)
+        plt.close(fig_shap)
+
 # -----------------------------------------------------------------------------
 # 6. PAGE: 📊 MODEL DIAGNOSTICS
 # -----------------------------------------------------------------------------
@@ -443,23 +470,38 @@ elif page == "📊 Model Diagnostics":
 
     metrics = get_report_json("metrics_summary.json")
     if metrics:
+        model_metrics = {
+            k: v for k, v in metrics.get("metrics", metrics).items() if isinstance(v, dict)
+        }
         st.markdown("##### 🏆 Model Performance Leaderboard")
-        m_cols = st.columns(len(metrics.get("metrics", metrics)))
-        for col, (m_name, vals) in zip(m_cols, metrics.get("metrics", metrics).items()):
-            if isinstance(vals, dict):
-                with col:
-                    st.markdown(f"""
-                    <div class="card" style="border-top:3px solid #2563eb;">
-                        <div style="font-size:0.78rem; font-weight:700; color:#64748b; text-transform:uppercase;">{m_name}</div>
-                        <div style="font-size:1.4rem; font-weight:800; color:#0f172a; margin:4px 0 10px;">ROC-AUC: {vals.get('ROC-AUC', 'N/A')}</div>
-                        <div style="font-size:0.85rem; color:#475569;">Accuracy: <b>{vals.get('Accuracy', 0):.1%}</b></div>
-                        <div style="font-size:0.85rem; color:#475569;">F1-Score: <b>{vals.get('F1-Score', 'N/A')}</b></div>
-                        <div style="font-size:0.85rem; color:#475569;">Precision: <b>{vals.get('Precision', 0):.1%}</b></div>
-                    </div>
-                    """, unsafe_allow_html=True)
+        m_cols = st.columns(max(1, len(model_metrics)))
+        for col, (m_name, vals) in zip(m_cols, model_metrics.items()):
+            with col:
+                st.markdown(f"""
+                <div class="card" style="border-top:3px solid #2563eb;">
+                    <div style="font-size:0.78rem; font-weight:700; color:#64748b; text-transform:uppercase;">{m_name}</div>
+                    <div style="font-size:1.4rem; font-weight:800; color:#0f172a; margin:4px 0 10px;">ROC-AUC: {vals.get('ROC-AUC', 'N/A')}</div>
+                    <div style="font-size:0.85rem; color:#475569;">Accuracy: <b>{vals.get('Accuracy', 0):.1%}</b></div>
+                    <div style="font-size:0.85rem; color:#475569;">F1-Score: <b>{vals.get('F1-Score', 'N/A')}</b></div>
+                    <div style="font-size:0.85rem; color:#475569;">Precision: <b>{vals.get('Precision', 0):.1%}</b></div>
+                </div>
+                """, unsafe_allow_html=True)
 
-    t1, t2, t3, t4, t5 = st.tabs(["📈 ROC Curves", "🎯 PR Curves", "🔲 Confusion Matrices", "💡 Feature Importance", "🔬 Hypothesis Tests"])
-    tab_files = [(t1, "roc_curves.png"), (t2, "precision_recall_curves.png"), (t3, "confusion_matrices.png"), (t4, "feature_importance.png")]
+    t1, t2, t3, t4, t5, t6, t7 = st.tabs([
+        "📈 ROC Curves",
+        "🎯 PR Curves",
+        "🔲 Confusion Matrices",
+        "💡 Feature Importance",
+        "🧠 SHAP Explainability",
+        "⚖️ SMOTE Analysis",
+        "🔬 Hypothesis Tests",
+    ])
+    tab_files = [
+        (t1, "roc_curves.png"),
+        (t2, "precision_recall_curves.png"),
+        (t3, "confusion_matrices.png"),
+        (t4, "feature_importance.png"),
+    ]
     for tab, img_name in tab_files:
         with tab:
             img_path = os.path.join(ASSETS_DIR, img_name)
@@ -469,6 +511,61 @@ elif page == "📊 Model Diagnostics":
                 st.info("Chart asset not found.")
 
     with t5:
+        shap_report = get_report_json("shap_summary.json")
+        if shap_report:
+            st.markdown(
+                f"**Explainer:** `{shap_report.get('explainer')}` on **{shap_report.get('model')}** "
+                f"| **Base Default Risk:** `{shap_report.get('base_value', 0):.2%}` "
+                f"| **Test Samples Explained:** `{shap_report.get('num_test_samples')}`"
+            )
+        shap_col1, shap_col2 = st.columns(2)
+        with shap_col1:
+            p = os.path.join(ASSETS_DIR, "shap_summary.png")
+            if os.path.exists(p):
+                st.image(p, caption="SHAP Beeswarm Summary — Magnitude & Direction of Impact", use_container_width=True)
+        with shap_col2:
+            p = os.path.join(ASSETS_DIR, "shap_bar.png")
+            if os.path.exists(p):
+                st.image(p, caption="Global SHAP Importance — Mean |SHAP Value|", use_container_width=True)
+        wf_path = os.path.join(ASSETS_DIR, "shap_waterfall.png")
+        if os.path.exists(wf_path):
+            st.image(wf_path, caption="Local SHAP Waterfall Explanation — High-Risk Test Applicant", use_container_width=True)
+
+    with t6:
+        smote_report = get_report_json("smote_comparison.json")
+        if smote_report:
+            dist = smote_report.get("class_distribution", {})
+            before = dist.get("train_before_smote", {})
+            after = dist.get("train_after_smote", {})
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                st.metric("Train Before SMOTE", f"{before.get('0', 0)} : {before.get('1', 0)}", "Non-Default : Default")
+            with c2:
+                st.metric("Train After SMOTE", f"{after.get('0', 0)} : {after.get('1', 0)}", f"+{dist.get('synthetic_minority_samples', 0)} synthetic defaults")
+            with c3:
+                st.metric("Selected Strategy (by CV)", smote_report.get("selected_for_deployment", "N/A"))
+
+            st.caption(smote_report.get("leakage_prevention", ""))
+            rows = []
+            for label, info in smote_report.get("comparison", {}).items():
+                tm = info.get("test_metrics", {})
+                rows.append({
+                    "Strategy": label,
+                    "CV ROC-AUC": info.get("cv_roc_auc"),
+                    "Test ROC-AUC": tm.get("ROC-AUC"),
+                    "PR-AUC": tm.get("PR-AUC"),
+                    "Accuracy": tm.get("Accuracy"),
+                    "F1-Score": tm.get("F1-Score"),
+                    "Recall": tm.get("Recall"),
+                    "Precision": tm.get("Precision"),
+                })
+            if rows:
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.info(smote_report.get("rationale", ""))
+        else:
+            st.info("SMOTE comparison report not found. Run `python main.py` to generate it.")
+
+    with t7:
         hypo = get_report_json("hypothesis_test_results.json")
         if hypo:
             st.markdown(f"**Conclusion:** {hypo.get('Conclusion', {}).get('Summary', '')}")
@@ -493,3 +590,9 @@ else:
         st.markdown('<div class="card"><b>📦 Bagging</b><br><small>Bootstrap aggregation over multiple base decision estimators to reduce prediction variance.</small></div>', unsafe_allow_html=True)
     with c3:
         st.markdown('<div class="card"><b>🚀 AdaBoost</b><br><small>Adaptive iterative boosting focusing learning weights on difficult border cases.</small></div>', unsafe_allow_html=True)
+
+    c4, c5 = st.columns(2)
+    with c4:
+        st.markdown('<div class="card"><b>⚖️ SMOTE Imbalance Handling</b><br><small>Synthetic Minority Over-sampling applied strictly inside Stratified 5-Fold CV training splits via <code>imblearn.pipeline.Pipeline</code> (zero data leakage) and benchmarked against class weighting.</small></div>', unsafe_allow_html=True)
+    with c5:
+        st.markdown('<div class="card"><b>🧠 SHAP Explainability</b><br><small>Global beeswarm, feature importance, and local waterfall explanations via <code>SHAP TreeExplainer</code>, plus live per-applicant risk driver charts.</small></div>', unsafe_allow_html=True)

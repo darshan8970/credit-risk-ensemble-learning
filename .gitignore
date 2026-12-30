@@ -82,9 +82,12 @@ Thumbs.db
 # Generated ML artifacts
 models/*.joblib
 assets/*.png
-# README screenshots must be versioned so they render on GitHub.
+# README screenshots and SHAP visuals must be versioned so they render on GitHub.
 !assets/credit-risk-assessment.png
 !assets/model-diagnostics.png
+!assets/shap_summary.png
+!assets/shap_bar.png
+!assets/shap_waterfall.png
 reports/*.json
 reports/*.csv
 

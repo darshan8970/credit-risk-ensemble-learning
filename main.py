@@ -1,10 +1,11 @@
 import time
 
 from src.data_loader import load_raw_dataset
+from src.evaluate import evaluate_models
+from src.explainability import generate_shap_explanations
+from src.hypothesis_testing import run_hypothesis_tests
 from src.preprocessing import prepare_data
 from src.train import train_and_tune_models
-from src.evaluate import evaluate_models
-from src.hypothesis_testing import run_hypothesis_tests
 
 
 def main():
@@ -15,17 +16,17 @@ def main():
     print("=" * 70)
 
     # Step 1: Data loading and preprocessing
-    print("\n[STEP 1/4] Loading and preprocessing dataset...")
+    print("\n[STEP 1/5] Loading and preprocessing dataset...")
     df = load_raw_dataset()
 
     X_train, X_test, y_train, y_test, preprocessor, feature_names = prepare_data(df)
 
-    # Step 2: Model training and tuning
-    print("\n[STEP 2/4] Training and tuning ensemble models...")
-    trained_models, best_params = train_and_tune_models(X_train, y_train)
+    # Step 2: Model training, SMOTE imbalance comparison, and tuning
+    print("\n[STEP 2/5] Training and tuning ensemble models (with leak-free SMOTE evaluation)...")
+    trained_models, best_params = train_and_tune_models(X_train, y_train, X_test, y_test)
 
     # Step 3: Model evaluation
-    print("\n[STEP 3/4] Evaluating trained models...")
+    print("\n[STEP 3/5] Evaluating trained models on untouched held-out test set...")
     evaluate_models(
         trained_models,
         X_test,
@@ -33,8 +34,18 @@ def main():
         feature_names,
     )
 
-    # Step 4: Statistical analysis
-    print("\n[STEP 4/4] Running statistical hypothesis tests...")
+    # Step 4: SHAP model explainability (global + local)
+    print("\n[STEP 4/5] Generating SHAP explainability artifacts for Random Forest...")
+    generate_shap_explanations(
+        trained_models["Random Forest"],
+        X_test,
+        y_test,
+        feature_names,
+        model_name="Random Forest",
+    )
+
+    # Step 5: Statistical analysis
+    print("\n[STEP 5/5] Running statistical hypothesis tests...")
     run_hypothesis_tests(
         trained_models,
         X_test,
